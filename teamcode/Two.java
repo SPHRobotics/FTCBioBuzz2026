@@ -1,4 +1,3 @@
-
 package org.firstinspires.ftc.teamcode;
 
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
@@ -22,27 +21,27 @@ public class Two extends LinearOpMode {
     // GATE SERVOS
     private Servo SBG, BBG;
 
-    // RGB INDICATOR
-    private Servo GateLight;
+    // RGB INDICATORS (GL1 = Small Gate, GL2 = Big Gate)
+    private Servo GL1, GL2;
 
     // MOTOR POWERS
-    private static final double SB_POWER = 0.455;
-    private static final double SM_POWER = 0.47;
+    private static final double SB_POWER = 0.465; // old values = 0.47
+    private static final double SM_POWER = 0.445; // 0.47
     private static final double FP_POWER = 1.0;
 
+    // FP ENCODER: goBILDA 312 RPM = 537.7 ticks per output revolution
+    private static final double FP_TICKS_PER_REV = 530;
+
     // GATE POSITIONS
-    // REVERSED TO MATCH THE REQUESTED PHYSICAL MOVEMENT
-
     private static final double SBG_CLOSED = 0.80;
-    private static final double SBG_OPEN = 0.30;
+    private static final double SBG_OPEN = 0.40; //30
 
-    private static final double BBG_CLOSED = 0.62;
+    private static final double BBG_CLOSED = 0.64;
     private static final double BBG_OPEN = 0.90;
 
     // LIGHT COLORS
     private static final double LIGHT_RED = 0.280;
     private static final double LIGHT_GREEN = 0.500;
-    private static final double LIGHT_YELLOW = 0.388;
 
     // DRIVE SPEED
     private static final double NORMAL_SPEED = 1.0;
@@ -55,7 +54,9 @@ public class Two extends LinearOpMode {
     @Override
     public void runOpMode() {
 
+        // =================================
         // HARDWARE MAPPING
+        // =================================
 
         RF = hardwareMap.get(DcMotor.class, "RF");
         RB = hardwareMap.get(DcMotor.class, "RB");
@@ -72,9 +73,12 @@ public class Two extends LinearOpMode {
         SBG = hardwareMap.get(Servo.class, "SBG");
         BBG = hardwareMap.get(Servo.class, "BBG");
 
-        GateLight = hardwareMap.get(Servo.class, "GateLight");
+        GL1 = hardwareMap.get(Servo.class, "GL1");
+        GL2 = hardwareMap.get(Servo.class, "GL2");
 
+        // =================================
         // MOTOR DIRECTIONS
+        // =================================
 
         RF.setDirection(DcMotorSimple.Direction.FORWARD);
         RB.setDirection(DcMotorSimple.Direction.FORWARD);
@@ -89,7 +93,9 @@ public class Two extends LinearOpMode {
 
         FP.setDirection(DcMotorSimple.Direction.FORWARD);
 
+        // =================================
         // ZERO POWER BEHAVIOR
+        // =================================
 
         RF.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         RB.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
@@ -102,7 +108,9 @@ public class Two extends LinearOpMode {
         SB.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
         SM.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
 
+        // =================================
         // INITIAL MOTOR POWERS
+        // =================================
 
         RF.setPower(0);
         RB.setPower(0);
@@ -114,7 +122,22 @@ public class Two extends LinearOpMode {
         SM.setPower(0);
         FP.setPower(0);
 
+        // =================================
+        // FP ENCODER INITIALIZATION
+        // =================================
+
+        FP.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+
+        FP.setTargetPosition(0);
+
+        FP.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+
+        // Save original starting position (start angle)
+        int fpStartPosition = FP.getCurrentPosition();
+
+        // =================================
         // INITIAL STATES
+        // =================================
 
         boolean shootersOn = false;
         boolean fpOn = false;
@@ -141,25 +164,30 @@ public class Two extends LinearOpMode {
         ElapsedTime bigGateTimer = new ElapsedTime();
 
         // =================================
-        // INITIALIZE GATES CLOSED
+        // INITIALIZE GATES CLOSED & LIGHTS GREEN
         // =================================
 
         SBG.setPosition(SBG_CLOSED);
         BBG.setPosition(BBG_CLOSED);
 
-        GateLight.setPosition(LIGHT_RED);
+        GL1.setPosition(LIGHT_GREEN);
+        GL2.setPosition(LIGHT_GREEN);
 
         telemetry.addLine("TWO DRIVER TELEOP");
         telemetry.addLine("GATES INITIALIZED CLOSED");
-        telemetry.addLine("B = Small Gate Toggle");
-        telemetry.addLine("Right Trigger = Small Gate Fire");
-        telemetry.addLine("X = Big Gate Toggle");
-        telemetry.addLine("Left Trigger = Big Gate Fire");
+        telemetry.addLine("B = Small Gate Toggle (GL1)");
+        telemetry.addLine("Right Trigger = Small Gate Fire (GL1)");
+        telemetry.addLine("X = Big Gate Toggle (GL2)");
+        telemetry.addLine("Left Trigger = Big Gate Fire (GL2)");
+        telemetry.addLine("Y = FP Toggle / Forward To Next Home");
+        telemetry.addLine("FP Encoder Initialized");
         telemetry.update();
 
         waitForStart();
 
+        // =================================
         // MAIN LOOP
+        // =================================
 
         while (opModeIsActive()) {
 
@@ -227,18 +255,70 @@ public class Two extends LinearOpMode {
             SM.setPower(shootersOn ? SM_POWER : 0);
 
             // =================================
-            // FP MOTOR
+            // FP MOTOR WITH ENCODER RETURN
+            // Y = TOGGLE ON / OFF
+            // OFF = KEEP SPINNING FORWARD TO NEXT START ANGLE
             // =================================
 
             boolean currentY = gamepad2.y;
 
             if (currentY && !previousY) {
-                fpOn = !fpOn;
+
+                if (!fpOn) {
+
+                    // TURN FP ON
+                    fpOn = true;
+
+                    FP.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+                    FP.setPower(FP_POWER);
+
+                } else {
+
+                    // TURN FP OFF: GO FORWARD TO THE NEXT START ANGLE
+                    fpOn = false;
+
+                    int currentPos = FP.getCurrentPosition();
+
+                    double revsFromStart =
+                            (currentPos - fpStartPosition) / FP_TICKS_PER_REV;
+
+                    // Next whole revolution at or ahead of current position
+                    // (small tolerance so it doesn't skip a full rev if already home)
+                    double nextWholeRev = Math.ceil(revsFromStart - 0.001);
+
+                    int target = fpStartPosition
+                            + (int) Math.round(nextWholeRev * FP_TICKS_PER_REV);
+
+                    FP.setTargetPosition(target);
+                    FP.setMode(DcMotor.RunMode.RUN_TO_POSITION);
+                    FP.setPower(FP_POWER);
+                }
             }
 
             previousY = currentY;
 
-            FP.setPower(fpOn ? FP_POWER : 0);
+            // FP RUNNING / RETURNING
+
+            if (fpOn) {
+
+                FP.setPower(FP_POWER);
+
+            } else if (FP.getMode() == DcMotor.RunMode.RUN_TO_POSITION) {
+
+                if (FP.isBusy()) {
+
+                    FP.setPower(FP_POWER);
+
+                } else {
+
+                    FP.setPower(0);
+                    FP.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+                }
+
+            } else {
+
+                FP.setPower(0);
+            }
 
             // =================================
             // SMALL GATE
@@ -327,30 +407,22 @@ public class Two extends LinearOpMode {
             }
 
             // =================================
-            // GATE STATUS LIGHT
+            // GATE STATUS LIGHTS (GL1 = SMALL, GL2 = BIG)
+            // OPEN = RED, CLOSED = GREEN
             // =================================
 
             boolean smallGateActuallyOpen =
-                    smallGatePulse ? smallGateTimer.seconds() < GATE_OPEN_TIME
+                    smallGatePulse
+                            ? smallGateTimer.seconds() < GATE_OPEN_TIME
                             : smallGateOpen;
 
             boolean bigGateActuallyOpen =
-                    bigGatePulse ? bigGateTimer.seconds() < GATE_OPEN_TIME
+                    bigGatePulse
+                            ? bigGateTimer.seconds() < GATE_OPEN_TIME
                             : bigGateOpen;
 
-            if (smallGateActuallyOpen && bigGateActuallyOpen) {
-
-                GateLight.setPosition(LIGHT_GREEN);
-
-            } else if (!smallGateActuallyOpen
-                    && !bigGateActuallyOpen) {
-
-                GateLight.setPosition(LIGHT_RED);
-
-            } else {
-
-                GateLight.setPosition(LIGHT_YELLOW);
-            }
+            GL1.setPosition(smallGateActuallyOpen ? LIGHT_RED : LIGHT_GREEN);
+            GL2.setPosition(bigGateActuallyOpen ? LIGHT_RED : LIGHT_GREEN);
 
             // =================================
             // TELEMETRY
@@ -369,10 +441,24 @@ public class Two extends LinearOpMode {
             telemetry.addLine("=== DRIVER 2 ===");
 
             telemetry.addData("Intake", "%.2f", intakePower);
+
             telemetry.addData("Shooters",
                     shootersOn ? "ON" : "OFF");
+
             telemetry.addData("FP",
                     fpOn ? "ON" : "OFF");
+
+            telemetry.addData("FP Position",
+                    FP.getCurrentPosition());
+            telemetry.addData("FP Revs", "%.3f",
+                    (FP.getCurrentPosition() - fpStartPosition) / FP_TICKS_PER_REV);
+
+            telemetry.addData("FP Target",
+                    FP.getTargetPosition());
+
+            telemetry.addData("FP Returning",
+                    !fpOn && FP.getMode() == DcMotor.RunMode.RUN_TO_POSITION
+                            ? "YES" : "NO");
 
             telemetry.addLine();
             telemetry.addLine("=== GATES ===");
@@ -389,18 +475,18 @@ public class Two extends LinearOpMode {
             telemetry.addData("Big Gate Pulse",
                     bigGatePulse ? "ACTIVE" : "INACTIVE");
 
-            telemetry.addData("Light Status",
-                    smallGateActuallyOpen && bigGateActuallyOpen
-                            ? "GREEN - BOTH OPEN"
-                            : !smallGateActuallyOpen
-                            && !bigGateActuallyOpen
-                              ? "RED - BOTH CLOSED"
-                              : "YELLOW - MIXED");
+            telemetry.addData("GL1 (Small Gate)",
+                    smallGateActuallyOpen ? "RED (OPEN)" : "GREEN (CLOSED)");
+
+            telemetry.addData("GL2 (Big Gate)",
+                    bigGateActuallyOpen ? "RED (OPEN)" : "GREEN (CLOSED)");
 
             telemetry.update();
         }
 
+        // =================================
         // STOP ALL MOTORS
+        // =================================
 
         RF.setPower(0);
         RB.setPower(0);
